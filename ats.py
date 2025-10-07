@@ -184,7 +184,7 @@ def on_key(event):
 
 # === GUI ===
 root = tk.Tk()
-root.title("ATS-Mini Controller (EA9093URE)")
+root.title("ATS Controller (EA9093URE)")
 
 frame = ttk.Frame(root, padding=20)
 frame.grid()
@@ -242,21 +242,117 @@ def stop():
     btn_toggle_left.config(text="<<", background="SystemButtonFace", foreground="black")
     btn_toggle_right.config(text=">>", background="SystemButtonFace", foreground="black")
 
-# Frame común con los 4 botones
+# Frame común con los 5 botones
 frame_botones = ttk.Frame(frame)
 frame_botones.grid(row=7, column=0, columnspan=1, pady=10, sticky="ew")
 frame_botones.columnconfigure(0, weight=1)
 frame_botones.columnconfigure(1, weight=1)
+frame_botones.columnconfigure(2, weight=1)
+frame_botones.columnconfigure(3, weight=1)
+frame_botones.columnconfigure(4, weight=1)
 
 btn_width = 4
 btn_toggle_left = tk.Button(frame_botones, text="<<", command=toggle_auto_left, width=btn_width)
 btn_toggle_left.grid(row=1, column=0, padx=2, sticky="ew")
 btn_single_left = tk.Button(frame_botones, text="<", command=single_left_action, width=btn_width)
 btn_single_left.grid(row=1, column=1, padx=2, sticky="ew")
+btn_toggle_right = tk.Button(frame_botones, text="||", command=stop, width=btn_width)
+btn_toggle_right.grid(row=1, column=2, padx=2, sticky="ew")
 btn_single_right = tk.Button(frame_botones, text=">", command=single_right_action, width=btn_width)
-btn_single_right.grid(row=1, column=2, padx=2, sticky="ew")
+btn_single_right.grid(row=1, column=3, padx=2, sticky="ew")
 btn_toggle_right = tk.Button(frame_botones, text=">>", command=toggle_auto_right, width=btn_width)
-btn_toggle_right.grid(row=1, column=3, padx=2, sticky="ew")
+btn_toggle_right.grid(row=1, column=4, padx=2, sticky="ew")
+
+
+# --- MEMORIAS ATS ---
+# Frame para memorias
+frame_memorias = ttk.Frame(frame)
+frame_memorias.grid(row=8, column=0, pady=15, sticky="ew")
+
+# Lista de 99 memorias (inicialmente vacías)
+memorias = [f"Memoria {i+1}: ---" for i in range(99)]
+memoria_var = tk.StringVar(value=memorias[0])
+combo_memorias = ttk.Combobox(frame_memorias, textvariable=memoria_var, values=memorias, state="readonly", width=40)
+combo_memorias.grid(row=0, column=0, columnspan=3, padx=5, pady=5, sticky="ew")
+
+# --- ACTUALIZAR MEMORIAS DESDE ATS ---
+def actualizar_memorias_desde_ats():
+    if not ser or not ser.is_open:
+        return
+    send_command("$")
+    time.sleep(0.3)  # Espera breve para recibir datos
+    lines = []
+    while ser.in_waiting:
+        linea = ser.readline().decode(errors='ignore').strip()
+        if linea:
+            lines.append(linea)
+    # Ordenar las líneas por número de memoria
+    memorias_dict = {}
+    for linea in lines:
+        partes = linea.split(',')
+        if len(partes) >= 4:
+            try:
+                num = int(partes[0].replace('#',''))
+            except:
+                continue
+            memorias_dict[num] = partes
+    nuevas_memorias = []
+    for i in range(1, 100):
+        if i in memorias_dict:
+            partes = memorias_dict[i]
+            banda = partes[1]
+            freq = partes[2]
+            modo = partes[3]
+            try:
+                freq_mhz = float(freq)/1000000 if float(freq) > 100000 else float(freq)/1000
+                freq_str = f"{freq_mhz:.3f} MHz" if float(freq) > 100000 else f"{freq_mhz:.1f} kHz"
+            except:
+                freq_str = freq
+            nuevas_memorias.append(f"Memoria {i:02d}: {banda} ({modo}) - {freq_str}")
+        else:
+            nuevas_memorias.append(f"Memoria {i:02d}: ---")
+    combo_memorias["values"] = nuevas_memorias
+    memoria_var.set(nuevas_memorias[0])
+
+
+# Funciones de botones
+def cargar_memoria():
+    idx = combo_memorias.current()
+    send_command(f"${idx+1:02d}")  # Comando para mostrar memoria
+    time.sleep(0.2)
+    actualizar_estado_gui()
+
+def grabar_memoria():
+    idx = combo_memorias.current()
+    banda = lbl_banda.cget("text").replace("Banda: ","").split(" (")[0]
+    freq = lbl_freq.cget("text").replace("kHz","").strip()
+    modo = lbl_banda.cget("text").split("(")[-1].replace(")","") if "(" in lbl_banda.cget("text") else "FM"
+    try:
+        freq_hz = int(float(freq)*1000)
+    except:
+        freq_hz = 0
+    cmd = f"#{idx+1:02d},{banda},{freq_hz},{modo}"
+    send_command(cmd)
+    time.sleep(0.2)
+    actualizar_memorias_desde_ats()
+    actualizar_estado_gui()
+
+def borrar_memoria():
+    idx = combo_memorias.current()
+    cmd = f"#{idx+1:02d},---,0,---"
+    send_command(cmd)
+    time.sleep(0.2)
+    actualizar_memorias_desde_ats()
+
+# Botones
+btn_cargar = ttk.Button(frame_memorias, text="Cargar", command=cargar_memoria)
+btn_cargar.grid(row=1, column=0, padx=5, pady=5, sticky="ew")
+btn_grabar = ttk.Button(frame_memorias, text="Grabar", command=grabar_memoria)
+btn_grabar.grid(row=1, column=1, padx=5, pady=5, sticky="ew")
+btn_borrar = ttk.Button(frame_memorias, text="Borrar", command=borrar_memoria)
+btn_borrar.grid(row=1, column=2, padx=5, pady=5, sticky="ew")
+
+
 
 
 # Vincular teclas
@@ -264,5 +360,8 @@ root.bind("<KeyPress>", on_key)
 
 # Inicia el monitoreo periódico
 actualizar_estado_gui()
+
+# Actualiza las memorias al iniciar
+actualizar_memorias_desde_ats()
 
 root.mainloop()
